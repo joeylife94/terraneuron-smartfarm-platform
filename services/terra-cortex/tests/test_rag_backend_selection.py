@@ -48,3 +48,37 @@ def test_split_pages_keeps_chunks_within_the_prompt_limit_and_numbers_them():
     assert all(len(chunk.content) <= ingest_korean_knowledge.CHUNK_SIZE for chunk in chunks)
     assert [chunk.position for chunk in chunks] == list(range(len(chunks)))
     assert {(chunk.source, chunk.page) for chunk in chunks} == {("guide.pdf", 3)}
+
+
+def test_unreadable_pdf_aborts_before_the_index_is_replaced(tmp_path, monkeypatch):
+    from langchain_core.documents import Document
+
+    from src import ingest_knowledge
+
+    class Loader:
+        def __init__(self, path):
+            self.path = path
+
+        def load(self):
+            if self.path.endswith("broken.pdf"):
+                raise ValueError("cannot parse")
+            return [Document(page_content="토마토 고온 피해", metadata={"source": self.path, "page": 0})]
+
+    class Index:
+        rebuilt = False
+
+        def rebuild(self, chunks):
+            self.rebuilt = True
+
+    monkeypatch.setattr(ingest_knowledge, "PyPDFLoader", Loader)
+    (tmp_path / "good.pdf").touch()
+    (tmp_path / "broken.pdf").touch()
+    index = Index()
+
+    with pytest.raises(ValueError, match="cannot parse"):
+        ingest_korean_knowledge.ingest(index, tmp_path)
+    assert index.rebuilt is False
+
+    (tmp_path / "broken.pdf").unlink()
+    assert ingest_korean_knowledge.ingest(index, tmp_path) == 1
+    assert index.rebuilt is True

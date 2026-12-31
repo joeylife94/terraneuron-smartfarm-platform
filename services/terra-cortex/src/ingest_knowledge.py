@@ -17,9 +17,13 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def load_pdf_pages(knowledge_base_path: Path) -> List:
+def load_pdf_pages(knowledge_base_path: Path, skip_unreadable: bool = True) -> List:
     """
-    Load all PDF files from a directory, skipping files that cannot be parsed
+    Load all PDF files from a directory
+
+    Args:
+        knowledge_base_path: Directory containing PDF files
+        skip_unreadable: Log and skip a file that cannot be parsed (default), or raise
 
     Returns:
         List of Document objects, one per page
@@ -49,6 +53,8 @@ def load_pdf_pages(knowledge_base_path: Path) -> List:
             logger.info(f"      ✅ Loaded {len(documents)} pages")
         except Exception as e:
             logger.error(f"      ❌ Failed to load {pdf_file.name}: {e}")
+            if not skip_unreadable:
+                raise
 
     logger.info(f"✅ Total pages loaded: {len(all_documents)}")
     return all_documents

@@ -46,10 +46,13 @@ def ingest(index: KoreanSearchIndex, knowledge_base_path: Path) -> int:
     """
     Rebuild the index from every PDF in the directory
 
+    An unreadable PDF aborts the run before the index is touched. The rebuild replaces
+    the whole index, so skipping the file would remove its previously indexed chunks.
+
     Returns:
         Number of chunks written, 0 when there was nothing to index
     """
-    chunks = split_pages(load_pdf_pages(knowledge_base_path))
+    chunks = split_pages(load_pdf_pages(knowledge_base_path, skip_unreadable=False))
     if not chunks:
         return 0
     index.rebuild(chunks)

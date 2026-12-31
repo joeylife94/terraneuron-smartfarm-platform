@@ -236,6 +236,8 @@ services:
       # RAG 검색 엔진: chroma(기본) 또는 opensearch(한국어 혼합 검색, docs/KOREAN_SEARCH.md)
       RAG_BACKEND: ${RAG_BACKEND:-chroma}
       OPENSEARCH_URL: ${OPENSEARCH_URL:-http://opensearch:9200}
+      OPENSEARCH_USERNAME: ${OPENSEARCH_USERNAME:-}     # 인증을 켠 서버에 붙을 때만 설정
+      OPENSEARCH_PASSWORD: ${OPENSEARCH_PASSWORD:-}
     ports:
       - "8082:8082"
     extra_hosts:
