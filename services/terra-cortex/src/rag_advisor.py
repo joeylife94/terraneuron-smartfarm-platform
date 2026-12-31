@@ -76,6 +76,10 @@ class RAGAdvisor:
             logger.error(f"❌ Failed to initialize RAG Advisor: {e}", exc_info=True)
             self.enabled = False
     
+    def build_sensor_query(self, sensor_type: str, sensor_value: float) -> str:
+        """Search query for an anomalous sensor reading"""
+        return f"{sensor_type} anomaly {sensor_value} agricultural risk management best practices"
+    
     def retrieve_context(self, query: str) -> List[str]:
         """
         Retrieve relevant context chunks from knowledge base
@@ -183,9 +187,22 @@ Answer:"""
 _rag_advisor_instance = None
 
 
-def get_rag_advisor() -> RAGAdvisor:
-    """Get or create global RAG advisor instance"""
+def get_rag_advisor():
+    """
+    Get or create global RAG advisor instance
+    
+    RAG_BACKEND selects the search engine: "chroma" (default) or "opensearch"
+    (Korean hybrid search, see docs/KOREAN_SEARCH.md).
+    """
     global _rag_advisor_instance
     if _rag_advisor_instance is None:
-        _rag_advisor_instance = RAGAdvisor()
+        backend = os.getenv("RAG_BACKEND", "chroma").strip().lower()
+        if backend == "opensearch":
+            from src.opensearch_advisor import OpenSearchRAGAdvisor
+            
+            _rag_advisor_instance = OpenSearchRAGAdvisor()
+        elif backend == "chroma":
+            _rag_advisor_instance = RAGAdvisor()
+        else:
+            raise ValueError(f"unsupported RAG_BACKEND '{backend}'; expected 'chroma' or 'opensearch'")
     return _rag_advisor_instance

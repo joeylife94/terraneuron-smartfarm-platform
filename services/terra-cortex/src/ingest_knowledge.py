@@ -17,6 +17,49 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def load_pdf_pages(knowledge_base_path: Path, skip_unreadable: bool = True) -> List:
+    """
+    Load all PDF files from a directory
+
+    Args:
+        knowledge_base_path: Directory containing PDF files
+        skip_unreadable: Log and skip a file that cannot be parsed (default), or raise
+
+    Returns:
+        List of Document objects, one per page
+    """
+    if not knowledge_base_path.exists():
+        logger.warning(f"⚠️ Knowledge base path does not exist: {knowledge_base_path}")
+        knowledge_base_path.mkdir(parents=True, exist_ok=True)
+        logger.info(f"📁 Created knowledge base directory: {knowledge_base_path}")
+        return []
+
+    pdf_files = list(knowledge_base_path.glob("*.pdf"))
+
+    if not pdf_files:
+        logger.warning(f"⚠️ No PDF files found in {knowledge_base_path}")
+        return []
+
+    logger.info(f"📚 Found {len(pdf_files)} PDF files")
+
+    all_documents = []
+
+    for pdf_file in pdf_files:
+        try:
+            logger.info(f"   📄 Loading: {pdf_file.name}")
+            loader = PyPDFLoader(str(pdf_file))
+            documents = loader.load()
+            all_documents.extend(documents)
+            logger.info(f"      ✅ Loaded {len(documents)} pages")
+        except Exception as e:
+            logger.error(f"      ❌ Failed to load {pdf_file.name}: {e}")
+            if not skip_unreadable:
+                raise
+
+    logger.info(f"✅ Total pages loaded: {len(all_documents)}")
+    return all_documents
+
+
 class KnowledgeBaseIngester:
     """Ingests agricultural PDFs into ChromaDB vector database"""
     
@@ -62,34 +105,7 @@ class KnowledgeBaseIngester:
         Returns:
             List of Document objects from all PDFs
         """
-        if not self.knowledge_base_path.exists():
-            logger.warning(f"⚠️ Knowledge base path does not exist: {self.knowledge_base_path}")
-            self.knowledge_base_path.mkdir(parents=True, exist_ok=True)
-            logger.info(f"📁 Created knowledge base directory: {self.knowledge_base_path}")
-            return []
-        
-        pdf_files = list(self.knowledge_base_path.glob("*.pdf"))
-        
-        if not pdf_files:
-            logger.warning(f"⚠️ No PDF files found in {self.knowledge_base_path}")
-            return []
-        
-        logger.info(f"📚 Found {len(pdf_files)} PDF files")
-        
-        all_documents = []
-        
-        for pdf_file in pdf_files:
-            try:
-                logger.info(f"   📄 Loading: {pdf_file.name}")
-                loader = PyPDFLoader(str(pdf_file))
-                documents = loader.load()
-                all_documents.extend(documents)
-                logger.info(f"      ✅ Loaded {len(documents)} pages")
-            except Exception as e:
-                logger.error(f"      ❌ Failed to load {pdf_file.name}: {e}")
-        
-        logger.info(f"✅ Total pages loaded: {len(all_documents)}")
-        return all_documents
+        return load_pdf_pages(self.knowledge_base_path)
     
     def chunk_documents(self, documents: List) -> List:
         """

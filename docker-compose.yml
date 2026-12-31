@@ -233,6 +233,11 @@ services:
       KNOWLEDGE_COLLECT_INTERVAL: ${KNOWLEDGE_COLLECT_INTERVAL:-60}  # 자동 수집 주기 (분)
       KNOWLEDGE_BASE_PATH: /app/data/knowledge_base
       CHROMA_DB_PATH: /app/data/chroma_db
+      # RAG 검색 엔진: chroma(기본) 또는 opensearch(한국어 혼합 검색, docs/KOREAN_SEARCH.md)
+      RAG_BACKEND: ${RAG_BACKEND:-chroma}
+      OPENSEARCH_URL: ${OPENSEARCH_URL:-http://opensearch:9200}
+      OPENSEARCH_USERNAME: ${OPENSEARCH_USERNAME:-}     # 인증을 켠 서버에 붙을 때만 설정
+      OPENSEARCH_PASSWORD: ${OPENSEARCH_PASSWORD:-}
     ports:
       - "8082:8082"
     extra_hosts:
@@ -305,6 +310,33 @@ services:
     networks:
       - terraneuron-net
 
+  # ========== 한국어 검색 (선택적) ==========
+
+  opensearch:
+    build:
+      context: ./infra/opensearch
+      dockerfile: Dockerfile
+    container_name: opensearch
+    environment:
+      discovery.type: single-node
+      # 로컬 개발 전용: 인증과 TLS가 꺼져 있으므로 포트는 127.0.0.1에만 연다
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s'"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+    profiles:
+      - korean-search   # docker compose --profile korean-search up 으로만 시작
+    networks:
+      - terraneuron-net
+
 networks:
   terraneuron-net:
     driver: bridge
@@ -316,3 +348,4 @@ volumes:
   mosquitto-logs:
   prometheus-data:
   grafana-data:
+  opensearch-data:
