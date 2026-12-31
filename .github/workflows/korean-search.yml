@@ -50,18 +50,23 @@ jobs:
         working-directory: services/terra-cortex
         run: pytest tests/test_opensearch_integration.py -v
 
-      # KorQuAD 1.0 (CC BY-ND 2.0 KR) is downloaded for the run and not redistributed.
-      - name: Download KorQuAD 1.0 dev set
-        run: >-
-          curl --fail --silent --show-error --location --retry 3
-          --output "${RUNNER_TEMP}/KorQuAD_v1.0_dev.json"
-          https://korquad.github.io/dataset/KorQuAD_v1.0_dev.json
+      # KorQuAD 1.0 (CC BY-ND 2.0 KR) and SQuAD 1.1 (CC BY-SA 4.0) are downloaded for the
+      # run and not redistributed. SQuAD is the English control for the existing search.
+      - name: Download public question sets
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/KorQuAD_v1.0_dev.json" \
+            https://korquad.github.io/dataset/KorQuAD_v1.0_dev.json
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/dev-v1.1.json" \
+            https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json
 
       - name: Compare search results
         working-directory: services/terra-cortex
         run: |
           python -m eval.compare_korean_search \
             --korquad "${RUNNER_TEMP}/KorQuAD_v1.0_dev.json" \
+            --squad "${RUNNER_TEMP}/dev-v1.1.json" \
             --output korean-search-results.json
           cat korean-search-results.md >> "${GITHUB_STEP_SUMMARY}"
 

@@ -2,7 +2,7 @@
 Korean hybrid search index (OpenSearch)
 
 Defines the index mapping, the search pipeline and the read/write operations for
-Korean knowledge chunks. Two retrievers run in one request and are fused by rank:
+Korean knowledge chunks. Two retrievers run in one request and their scores are combined:
 
   1. BM25 over text analyzed with the nori (Korean morphological) analyzer
   2. k-NN over multilingual sentence embeddings
@@ -21,15 +21,15 @@ from opensearchpy import OpenSearch, helpers
 logger = logging.getLogger(__name__)
 
 DEFAULT_ALIAS = "agri-knowledge-ko"
-SEARCH_PIPELINE = "agri-knowledge-ko-rrf"
+SEARCH_PIPELINE = "agri-knowledge-ko-hybrid"
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 EMBEDDING_DIMENSION = 384
 
 # Each retriever contributes this many candidates before fusion. It is larger than
 # top_k so a chunk ranked low by one retriever can still be lifted by the other.
 CANDIDATES = 50
-# Rank constant from the original RRF formulation, also OpenSearch's default.
-RRF_RANK_CONSTANT = 60
+# Equal weights, not tuned: there are no real user questions to tune them on yet.
+KEYWORD_WEIGHT, VECTOR_WEIGHT = 0.5, 0.5
 
 SEARCH_MODES = ("hybrid", "keyword", "vector")
 
@@ -151,19 +151,24 @@ def index_body(dimension: int = EMBEDDING_DIMENSION) -> Dict[str, Any]:
     }
 
 
-def rrf_pipeline_body() -> Dict[str, Any]:
+def hybrid_pipeline_body() -> Dict[str, Any]:
     """
-    Search pipeline that fuses the two result lists by rank.
+    Search pipeline that combines the two result lists.
 
-    BM25 scores are unbounded and cosine scores are not, so adding them needs a
-    normalization step and tuned weights. RRF uses only the rank, 1 / (60 + rank).
+    BM25 scores are unbounded and cosine scores are not, so each list is first scaled
+    to 0..1 (min-max) and then averaged. Rank fusion (RRF) was measured as the
+    alternative and did not do better on either test set, see docs/KOREAN_SEARCH.md.
     """
     return {
-        "description": "Reciprocal rank fusion of nori BM25 and k-NN results",
+        "description": "Min-max normalized average of nori BM25 and k-NN scores",
         "phase_results_processors": [
             {
-                "score-ranker-processor": {
-                    "combination": {"technique": "rrf", "rank_constant": RRF_RANK_CONSTANT}
+                "normalization-processor": {
+                    "normalization": {"technique": "min_max"},
+                    "combination": {
+                        "technique": "arithmetic_mean",
+                        "parameters": {"weights": [KEYWORD_WEIGHT, VECTOR_WEIGHT]},
+                    },
                 }
             }
         ],
@@ -218,7 +223,7 @@ class KoreanSearchIndex:
         unique = {chunk.chunk_id: chunk for chunk in chunks}
         index_name = f"{self.alias}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
 
-        self.client.search_pipeline.put(id=SEARCH_PIPELINE, body=rrf_pipeline_body())
+        self.client.search_pipeline.put(id=SEARCH_PIPELINE, body=hybrid_pipeline_body())
         self.client.indices.create(index=index_name, body=index_body())
         try:
             self._write(index_name, list(unique.values()))
@@ -314,4 +319,5 @@ class KoreanSearchIndex:
         vector = {"knn": {"embedding": {"vector": self.embeddings.embed_query(query), "k": candidates}}}
         if mode == "vector":
             return vector
+        # Same order as the weights in hybrid_pipeline_body().
         return {"hybrid": {"pagination_depth": candidates, "queries": [keyword, vector]}}

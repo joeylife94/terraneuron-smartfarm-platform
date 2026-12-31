@@ -158,7 +158,7 @@ def test_empty_rebuild_is_refused(server, index):
     assert server.aliases == {ksi.DEFAULT_ALIAS: current}
 
 
-def test_hybrid_search_sends_both_queries_through_the_rrf_pipeline(server, index):
+def test_hybrid_search_sends_both_queries_through_the_hybrid_pipeline(server, index):
     server.hits = [
         {"_id": "a", "_score": 0.03, "_source": {"content": "본문", "source": "guide.pdf", "page": 2}}
     ]
