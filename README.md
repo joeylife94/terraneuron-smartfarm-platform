@@ -161,4 +161,5 @@ Device-reported state is an application signal, not proof of physical equipment 
 - [`docs/ACTION_PROTOCOL.md`](docs/ACTION_PROTOCOL.md) — action and command protocol
 - [`docs/TERRA_OPS_SCHEMA_MIGRATIONS.md`](docs/TERRA_OPS_SCHEMA_MIGRATIONS.md) — database ownership and rollout
 - [`docs/SECURITY_SCANNING.md`](docs/SECURITY_SCANNING.md) — dependency scan enforcement
+- [`docs/KOREAN_SEARCH.md`](docs/KOREAN_SEARCH.md) — optional Korean hybrid search on OpenSearch, with measured before/after results
 - [`AUDIT_REPORT.md`](AUDIT_REPORT.md) — retired historical audit pointer

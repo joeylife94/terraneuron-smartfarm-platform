@@ -7,10 +7,14 @@ on:
       - '.github/workflows/korean-search.yml'
       - 'docker-compose.yml'
       - 'infra/opensearch/**'
-      - 'services/terra-cortex/**'
+      - 'services/terra-cortex/requirements.txt'
+      - 'services/terra-cortex/eval/**'
+      - 'services/terra-cortex/src/ingest_*.py'
+      - 'services/terra-cortex/src/korean_search_index.py'
+      - 'services/terra-cortex/src/opensearch_advisor.py'
+      - 'services/terra-cortex/src/rag_advisor.py'
+      - 'services/terra-cortex/tests/test_opensearch_integration.py'
   workflow_dispatch:
-  push:
-    branches: [ feature/korean-hybrid-search ]
 
 permissions:
   contents: read

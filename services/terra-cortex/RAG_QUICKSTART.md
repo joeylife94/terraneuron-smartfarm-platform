@@ -10,6 +10,8 @@ This RAG (Retrieval-Augmented Generation) implementation enhances terra-cortex A
 **After RAG:**
 - Expert advice: "According to GlobalG.A.P. standards, soil moisture below 40% requires emergency irrigation within 1 hour to prevent blossom-end rot. Check drip lines and emitters immediately."
 
+> Korean documents: set `RAG_BACKEND=opensearch` and follow [`docs/KOREAN_SEARCH.md`](../../docs/KOREAN_SEARCH.md). The steps below cover the default ChromaDB backend.
+
 ## 📋 Prerequisites
 
 - Docker and docker-compose installed
