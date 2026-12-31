@@ -74,7 +74,7 @@ class CloudAdvisor:
             # Step 1: Retrieve relevant context from RAG (if enabled)
             rag_contexts = []
             if self.rag_advisor.enabled:
-                search_query = f"{sensor_data.sensorType} anomaly {sensor_data.value} agricultural risk management best practices"
+                search_query = self.rag_advisor.build_sensor_query(sensor_data.sensorType, sensor_data.value)
                 rag_contexts = self.rag_advisor.retrieve_context(search_query)
             
             # Step 2: Build RAG-enhanced prompt

@@ -27,6 +27,7 @@ langchain-community==0.3.27      # Integrations; fixes known pickle, SSRF, and X
 langsmith==0.14.17                # 0.15.1 fails to import its schemas with the pinned Pydantic 2.7.4
 numpy==1.26.4                    # chromadb 0.4.22 (below) uses np.float_, removed in NumPy 2.0; keep 1.x
 chromadb==0.4.22                 # Local vector DB for document embeddings
+opensearch-py==2.8.0             # Client for the optional Korean hybrid search (RAG_BACKEND=opensearch); 3.x adds grpcio/protobuf, unused here
 pypdf==7.4.2                     # PDF parsing; >=7.2.0 fixes CVE-2026-150312 (uncontrolled resource consumption)
 sentence-transformers==6.2.0     # Embedding model loader; 6.x removes 5.x implicit trust of local-dir custom code (CVE-2026-68770): needs trust_remote_code
 huggingface-hub==2.4.0           # ST 6.2 needs >=1.3,<3; forces transformers >=5.18 (4.48.3 HIGHs fixed in 5.3/5.5/5.10)
