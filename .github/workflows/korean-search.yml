@@ -111,9 +111,24 @@ jobs:
         working-directory: services/terra-cortex
         run: pip install -r requirements.txt
 
+      # Kept between runs so that the site is asked for each file once.
+      - name: Restore PDFs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pdfs
+          key: korean-pdfs-${{ github.run_id }}
+          restore-keys: korean-pdfs-
+
       - name: Download PDFs
         working-directory: services/terra-cortex
         run: python -m eval.compare_korean_pdfs download --pdfs "${RUNNER_TEMP}/pdfs"
+
+      - name: Keep PDFs for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pdfs
+          key: korean-pdfs-${{ github.run_id }}
 
       - name: Check extracted text
         working-directory: services/terra-cortex

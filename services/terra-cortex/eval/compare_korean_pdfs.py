@@ -71,7 +71,7 @@ def squash(text: str) -> str:
     return re.sub(r"\s+", "", re.sub("[∼～〜˜]", "~", text))
 
 
-def fetch(url: str, attempts: int = 4) -> bytes:
+def fetch(url: str, attempts: int = 3) -> bytes:
     """The site sometimes drops a connection, so wait and try again a few times"""
     for attempt in range(1, attempts + 1):
         try:
@@ -87,15 +87,19 @@ def fetch(url: str, attempts: int = 4) -> bytes:
 def download(data: Dict[str, Any], directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for document in data["documents"]:
-        content = fetch(document["pdf_url"])
+        target = directory / f"{document['id']}.pdf"
+        if target.exists():  # from an earlier run: do not ask the site again
+            content = target.read_bytes()
+        else:
+            content = fetch(document["pdf_url"])
+            time.sleep(5)
         digest = hashlib.sha256(content).hexdigest()
         if not content.startswith(b"%PDF"):
             raise RuntimeError(f"{document['id']}: not a PDF")
         if document.get("sha256", digest) != digest:
             raise RuntimeError(f"{document['id']}: the published file has changed, check the questions again")
-        (directory / f"{document['id']}.pdf").write_bytes(content)
-        print(f"{document['id']} {len(content)} bytes sha256={digest}")
-        time.sleep(3)
+        target.write_bytes(content)
+        print(f"{document['id']} {len(content)} bytes sha256={digest}", flush=True)
 
 
 def location_of(metadata: Dict[str, Any]) -> Location:
@@ -133,27 +137,152 @@ def line_breaks(pages: List[Any]) -> Dict[str, int]:
     }
 
 
+def chroma_search(pages: List[Any], directory: str) -> Tuple[Search, int]:
+    """The default path: 1000-character chunks in Chroma, read through RAGAdvisor"""
+    ingester = KnowledgeBaseIngester(knowledge_base_path=directory, chroma_db_path=f"{directory}/chroma_db")
+    chunks = ingester.chunk_documents(pages)
+    ingester.create_vector_db(chunks)
+    # RAGAdvisor returns text only, so look up which page the text came from.
+    locations: Dict[str, Set[Location]] = defaultdict(set)
+    for chunk in chunks:
+        locations[chunk.page_content].add(location_of(chunk.metadata))
+    advisor = RAGAdvisor(chroma_db_path=f"{directory}/chroma_db", top_k=TOP_K)
+    if advisor.get_stats()["document_count"] != len(chunks):
+        raise RuntimeError("Chroma baseline did not index every chunk")
+
+    def search(query: str) -> List[Found]:
+        return [Found(text, frozenset(locations[text])) for text in advisor.retrieve_context(query)]
+
+    return search, len(chunks)
+
+
+def opensearch_search(index: ksi.KoreanSearchIndex, mode: str) -> Search:
+    def search(query: str) -> List[Found]:
+        hits = index.search(query, top_k=TOP_K, mode=mode)
+        return [Found(hit.content, frozenset({(Path(hit.source).stem, hit.page + 1)})) for hit in hits]
+
+    return search
+
+
+def judge(question: Dict[str, Any], results: List[Found]) -> Dict[str, Any]:
+    """
+    page_rank: 1-based rank of the first result from a page that has the answer, 0 for none.
+    in_prompt: the answer sentence itself is in the text the LLM would be given.
+    """
+    pages = {(answer["doc"], answer["page"]) for answer in question["answers"]}
+    evidence = [squash(answer["evidence"]) for answer in question["answers"]]
+    prompt = [squash(found.content[:PROMPT_CHARS]) for found in results]
+    return {
+        "page_rank": next((rank for rank, found in enumerate(results, 1) if found.locations & pages), 0),
+        "in_prompt": any(text in chunk for text in evidence for chunk in prompt),
+    }
+
+
+def summarize(judged: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return {
+        "questions": len(judged),
+        "page_at_1": sum(j["page_rank"] == 1 for j in judged),
+        "page_at_3": sum(j["page_rank"] > 0 for j in judged),
+        "in_prompt": sum(j["in_prompt"] for j in judged),
+    }
+
+
+def compare(data: Dict[str, Any], pages: List[Any], client: Any, embeddings: Any) -> Dict[str, Any]:
+    questions = data["questions"]
+    chunks = split_pages(pages)
+    index = ksi.KoreanSearchIndex(client, embeddings, alias=EVAL_ALIAS)
+    index.rebuild(chunks)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+        baseline, baseline_chunks = chroma_search(pages, directory)
+        systems = {
+            BASELINE: baseline,
+            "bm25_nori": opensearch_search(index, "keyword"),
+            "vector_e5": opensearch_search(index, "vector"),
+            PROPOSED: opensearch_search(index, "hybrid"),
+        }
+        judged = {name: [judge(q, search(q["text"])) for q in questions] for name, search in systems.items()}
+    return {
+        "documents": len(data["documents"]),
+        "pages": len(pages),
+        "chunks": {BASELINE: baseline_chunks, PROPOSED: len(chunks)},
+        "scores": {
+            kind: {
+                name: summarize([j for j, q in zip(results, questions) if kind in ("all", q["kind"])])
+                for name, results in judged.items()
+            }
+            for kind in ("all", *KINDS)
+        },
+        "per_question": [
+            {"question": q["text"], "kind": q["kind"], **{name: results[i] for name, results in judged.items()}}
+            for i, q in enumerate(questions)
+        ],
+    }
+
+
+def to_markdown(extraction: Dict[str, Any], result: Dict[str, Any]) -> str:
+    blank = [f"{d['id']} {p}쪽" for d in extraction["documents"] for p in d["pages_without_text"]]
+    lines = [
+        f"### 실제 한국어 재배 PDF: 문서 {result['documents']}개, {result['pages']}쪽",
+        "",
+        f"청크: 기존 {result['chunks'][BASELINE]}개, 신규 {result['chunks'][PROPOSED]}개",
+        f"글자가 거의 없는 쪽 {len(blank)}개: {', '.join(blank) or '없음'}",
+        "",
+    ]
+    for kind, label in {"all": "전체", **KINDS}.items():
+        scores = result["scores"][kind]
+        total = next(iter(scores.values()))["questions"]
+        lines += [
+            f"**{label} ({total}문항)**",
+            "",
+            "| 방식 | 정답 쪽이 1위 | 정답 쪽이 3위 안 | 답 문장이 LLM까지 감 |",
+            "|---|---:|---:|---:|",
+        ]
+        lines += [
+            f"| {LABELS[name]} | "
+            + " | ".join(f"{s[key]} ({s[key] / total:.0%})" for key in ("page_at_1", "page_at_3", "in_prompt"))
+            + " |"
+            for name, s in scores.items()
+        ]
+        lines.append("")
+    lines += ["**신규 방식이 답 문장을 LLM까지 보내지 못한 질문**", ""]
+    lines += [
+        f"- {q['question']} (정답 쪽 순위: {q[PROPOSED]['page_rank'] or '3위 밖'})"
+        for q in result["per_question"]
+        if not q[PROPOSED]["in_prompt"]
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("download", "inspect"))
-    parser.add_argument("--pdfs", type=Path, required=True)
+    parser.add_argument("command", choices=("download", "inspect", "compare"))
+    parser.add_argument("--pdfs", type=Path, required=True, help="directory for the PDF files")
+    parser.add_argument("--output", type=Path, default=Path("korean-pdf-results.json"))
     args = parser.parse_args()
     logging.disable(logging.WARNING)
     data = load_data()
     if args.command == "download":
         download(data, args.pdfs)
         return
+
     pages = load_pdf_pages(args.pdfs, skip_unreadable=False)
-    report = inspect(data, pages)
-    for document in report["documents"]:
-        print(json.dumps(document, ensure_ascii=False))
-    for answer in report["answers"]:
-        print(answer["found_on"], answer["doc"], "|", answer["evidence"])
-    print(line_breaks(pages))
-    # A few raw lines, to see what the line endings and table rows look like.
-    for page in pages:
-        if location_of(page.metadata) in {("strawberry-spring", 1), ("strawberry-spring", 3), ("ginseng-paddy", 3)}:
-            print(location_of(page.metadata), [line[-25:] for line in page.page_content.split("\n")[8:22]])
+    extraction = inspect(data, pages)
+    if args.command == "inspect":
+        for document in extraction["documents"]:
+            print(json.dumps(document, ensure_ascii=False))
+        for answer in extraction["answers"]:
+            print(answer["found_on"], answer["doc"], "|", answer["evidence"])
+        print(line_breaks(pages))
+        return
+
+    misplaced = [a for a in extraction["answers"] if a["page"] not in a["found_on"]]
+    if misplaced:
+        raise RuntimeError(f"answers not on their listed page: {misplaced}")
+    result = compare(data, pages, ksi.create_client(timeout=60), ksi.E5Embeddings())
+    args.output.write_text(json.dumps({"extraction": extraction, **result}, ensure_ascii=False, indent=2), encoding="utf-8")
+    markdown = to_markdown(extraction, result)
+    args.output.with_suffix(".md").write_text(markdown, encoding="utf-8")
+    print(markdown)
 
 
 if __name__ == "__main__":
