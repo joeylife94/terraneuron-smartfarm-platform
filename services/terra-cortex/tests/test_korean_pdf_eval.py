@@ -46,3 +46,10 @@ def test_right_page_does_not_count_as_answered_when_the_answer_is_cut_off():
     assert pdfs.judge(QUESTION, results) == {"page_rank": 2, "in_prompt": False}
     assert pdfs.judge(QUESTION, [Found("밤에는 15도\n미만", frozenset({("a", 2)}))]) == {"page_rank": 1, "in_prompt": True}
     assert pdfs.judge(QUESTION, results[:1]) == {"page_rank": 0, "in_prompt": False}
+
+
+def test_only_breaks_without_a_space_are_joined():
+    broken = page("a", 1, "온도를 떨\n어뜨릴 수 있다 \n환기한다.\n끝")
+
+    assert pdfs.line_breaks([broken]) == {"with_space": 1, "without_space": 1}
+    assert pdfs.join_broken_lines(broken).page_content == "온도를 떨어뜨릴 수 있다 \n환기한다.\n끝"

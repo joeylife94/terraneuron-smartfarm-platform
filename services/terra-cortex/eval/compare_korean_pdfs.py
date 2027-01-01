@@ -34,17 +34,20 @@ from src.rag_advisor import RAGAdvisor
 
 DATA_PATH = Path(__file__).with_name("korean_growing_pdfs.json")
 EVAL_ALIAS = "eval-ko-pdf"
+JOINED_ALIAS = "eval-ko-pdf-joined"
+BROKEN_LINE = re.compile(r"(?<=[가-힣])\n(?=[가-힣])")
 TOP_K = 3  # what the service passes to the LLM
 PROMPT_CHARS = 500  # CloudAdvisor cuts every chunk to this length
 
 BASELINE = "chroma_minilm"
 PROPOSED = "opensearch_hybrid"
+JOINED = "opensearch_hybrid_joined_lines"
 LABELS = {
     BASELINE: "기존: Chroma + all-MiniLM-L6-v2",
     "bm25_nori": "키워드만 (nori)",
     "vector_e5": "벡터만 (multilingual-e5-small)",
     PROPOSED: "신규: 혼합 (nori + e5)",
-    "hybrid_joined": "신규 + 끊긴 줄 잇기",
+    JOINED: "신규 + 끊긴 줄 잇기",
 }
 KINDS = {"text": "본문에 답이 있는 질문", "table": "표에 답이 있는 질문"}
 
@@ -103,6 +106,23 @@ def download(data: Dict[str, Any], directory: Path) -> None:
         print(f"{document['id']} {len(content)} bytes sha256={digest}", flush=True)
 
 
+def line_breaks(pages: List[Any]) -> Dict[str, int]:
+    """
+    Lines that end and continue in Hangul. These PDFs keep the space when a line ends
+    between words, so a break without one is inside a word, a heading or a table row.
+    """
+    texts = [page.page_content for page in pages]
+    return {
+        "with_space": sum(len(re.findall(r"[가-힣] +\n *[가-힣]", text)) for text in texts),
+        "without_space": sum(len(BROKEN_LINE.findall(text)) for text in texts),
+    }
+
+
+def join_broken_lines(page: Any) -> Any:
+    """Candidate fix, measured but not used by the service: see docs/KOREAN_SEARCH.md"""
+    return type(page)(page_content=BROKEN_LINE.sub("", page.page_content), metadata=page.metadata)
+
+
 def location_of(metadata: Dict[str, Any]) -> Location:
     return Path(metadata["source"]).stem, int(metadata["page"]) + 1
 
@@ -126,17 +146,7 @@ def inspect(data: Dict[str, Any], pages: List[Any]) -> Dict[str, Any]:
             "characters": sum(len(text) for text in own.values()),
             "pages_without_text": sorted(p for p, text in own.items() if len(squash(text)) < 50),
         })
-    return {"documents": documents, "answers": answers}
-
-
-def line_breaks(pages: List[Any]) -> Dict[str, int]:
-    """Lines that end and continue in Hangul, by whether a space marks the word boundary"""
-    hangul = "[가-힣]"
-    text = "\n".join(page.page_content for page in pages)
-    return {
-        "with_space": len(re.findall(rf"{hangul} +\n *{hangul}", text)),
-        "without_space": len(re.findall(rf"{hangul}\n{hangul}", text)),
-    }
+    return {"documents": documents, "answers": answers, "line_breaks": line_breaks(pages)}
 
 
 def chroma_search(pages: List[Any], directory: str) -> Tuple[Search, int]:
@@ -194,11 +204,8 @@ def compare(data: Dict[str, Any], pages: List[Any], client: Any, embeddings: Any
     chunks = split_pages(pages)
     index = ksi.KoreanSearchIndex(client, embeddings, alias=EVAL_ALIAS)
     index.rebuild(chunks)
-    joined = ksi.KoreanSearchIndex(client, embeddings, alias=f"{EVAL_ALIAS}-joined")
-    joined.rebuild(split_pages([
-        type(page)(page_content=re.sub(r"(?<=[가-힣])\n(?=[가-힣])", "", page.page_content), metadata=page.metadata)
-        for page in pages
-    ]))
+    joined = ksi.KoreanSearchIndex(client, embeddings, alias=JOINED_ALIAS)
+    joined.rebuild(split_pages([join_broken_lines(page) for page in pages]))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         baseline, baseline_chunks = chroma_search(pages, directory)
         systems = {
@@ -206,7 +213,7 @@ def compare(data: Dict[str, Any], pages: List[Any], client: Any, embeddings: Any
             "bm25_nori": opensearch_search(index, "keyword"),
             "vector_e5": opensearch_search(index, "vector"),
             PROPOSED: opensearch_search(index, "hybrid"),
-            "hybrid_joined": opensearch_search(joined, "hybrid"),
+            JOINED: opensearch_search(joined, "hybrid"),
         }
         judged = {name: [judge(q, search(q["text"])) for q in questions] for name, search in systems.items()}
     return {
@@ -280,10 +287,7 @@ def main() -> None:
             print(json.dumps(document, ensure_ascii=False))
         for answer in extraction["answers"]:
             print(answer["found_on"], answer["doc"], "|", answer["evidence"])
-        print(line_breaks(pages))
-        text = "\n".join(page.page_content for page in pages)
-        for left, right in re.findall(r"([^\n]*[가-힣])\n([가-힣][^\n]*)", text)[::4]:
-            print("BREAK", len(left), left[-14:], "/", right[:10])
+        print(extraction["line_breaks"])
         return
 
     misplaced = [a for a in extraction["answers"] if a["page"] not in a["found_on"]]
