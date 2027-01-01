@@ -89,3 +89,32 @@ jobs:
       - name: Stop Docker Compose
         if: always()
         run: docker compose --profile korean-search down -v
+
+  # Started by hand only: it downloads from a government site, and an outage there should
+  # not turn unrelated pull requests red.
+  korean-pdf:
+    name: Real Korean PDF Comparison
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Dependencies
+        working-directory: services/terra-cortex
+        run: pip install -r requirements.txt
+
+      - name: Download PDFs
+        working-directory: services/terra-cortex
+        run: python -m eval.compare_korean_pdfs download --pdfs "${RUNNER_TEMP}/pdfs"
+
+      - name: Check extracted text
+        working-directory: services/terra-cortex
+        run: python -m eval.compare_korean_pdfs inspect --pdfs "${RUNNER_TEMP}/pdfs"
