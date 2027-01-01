@@ -133,3 +133,24 @@ jobs:
       - name: Check extracted text
         working-directory: services/terra-cortex
         run: python -m eval.compare_korean_pdfs inspect --pdfs "${RUNNER_TEMP}/pdfs"
+
+      - name: Start OpenSearch with nori
+        env:
+          JWT_SECRET: DEMO_ONLY_E2E_CI_JWT_SECRET_32_CHARS_MIN
+        run: docker compose --profile korean-search up -d --build --wait opensearch
+
+      - name: Compare search results
+        working-directory: services/terra-cortex
+        env:
+          OPENSEARCH_URL: http://localhost:9200
+        run: |
+          python -m eval.compare_korean_pdfs compare --pdfs "${RUNNER_TEMP}/pdfs"
+          cat korean-pdf-results.md >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: korean-pdf-results
+          if-no-files-found: warn
+          path: services/terra-cortex/korean-pdf-results.*

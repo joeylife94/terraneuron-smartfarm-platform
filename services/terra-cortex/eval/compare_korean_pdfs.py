@@ -44,6 +44,7 @@ LABELS = {
     "bm25_nori": "키워드만 (nori)",
     "vector_e5": "벡터만 (multilingual-e5-small)",
     PROPOSED: "신규: 혼합 (nori + e5)",
+    "hybrid_joined": "신규 + 끊긴 줄 잇기",
 }
 KINDS = {"text": "본문에 답이 있는 질문", "table": "표에 답이 있는 질문"}
 
@@ -113,7 +114,8 @@ def inspect(data: Dict[str, Any], pages: List[Any]) -> Dict[str, Any]:
     answers = []
     for question in data["questions"]:
         for answer in question["answers"]:
-            found = [p for (doc, p), text in squashed.items() if doc == answer["doc"] and squash(answer["evidence"]) in text]
+            evidence = squash(answer["evidence"])
+            found = [p for (doc, p), text in squashed.items() if doc == answer["doc"] and evidence in text]
             answers.append({"question": question["text"], **answer, "found_on": sorted(found)})
     documents = []
     for document in data["documents"]:
@@ -192,6 +194,11 @@ def compare(data: Dict[str, Any], pages: List[Any], client: Any, embeddings: Any
     chunks = split_pages(pages)
     index = ksi.KoreanSearchIndex(client, embeddings, alias=EVAL_ALIAS)
     index.rebuild(chunks)
+    joined = ksi.KoreanSearchIndex(client, embeddings, alias=f"{EVAL_ALIAS}-joined")
+    joined.rebuild(split_pages([
+        type(page)(page_content=re.sub(r"(?<=[가-힣])\n(?=[가-힣])", "", page.page_content), metadata=page.metadata)
+        for page in pages
+    ]))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         baseline, baseline_chunks = chroma_search(pages, directory)
         systems = {
@@ -199,6 +206,7 @@ def compare(data: Dict[str, Any], pages: List[Any], client: Any, embeddings: Any
             "bm25_nori": opensearch_search(index, "keyword"),
             "vector_e5": opensearch_search(index, "vector"),
             PROPOSED: opensearch_search(index, "hybrid"),
+            "hybrid_joined": opensearch_search(joined, "hybrid"),
         }
         judged = {name: [judge(q, search(q["text"])) for q in questions] for name, search in systems.items()}
     return {
@@ -273,13 +281,17 @@ def main() -> None:
         for answer in extraction["answers"]:
             print(answer["found_on"], answer["doc"], "|", answer["evidence"])
         print(line_breaks(pages))
+        text = "\n".join(page.page_content for page in pages)
+        for left, right in re.findall(r"([^\n]*[가-힣])\n([가-힣][^\n]*)", text)[::4]:
+            print("BREAK", len(left), left[-14:], "/", right[:10])
         return
 
     misplaced = [a for a in extraction["answers"] if a["page"] not in a["found_on"]]
     if misplaced:
         raise RuntimeError(f"answers not on their listed page: {misplaced}")
     result = compare(data, pages, ksi.create_client(timeout=60), ksi.E5Embeddings())
-    args.output.write_text(json.dumps({"extraction": extraction, **result}, ensure_ascii=False, indent=2), encoding="utf-8")
+    report = json.dumps({"extraction": extraction, **result}, ensure_ascii=False, indent=2)
+    args.output.write_text(report, encoding="utf-8")
     markdown = to_markdown(extraction, result)
     args.output.with_suffix(".md").write_text(markdown, encoding="utf-8")
     print(markdown)
