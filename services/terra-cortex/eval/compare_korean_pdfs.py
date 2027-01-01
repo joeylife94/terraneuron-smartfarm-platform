@@ -71,11 +71,23 @@ def squash(text: str) -> str:
     return re.sub(r"\s+", "", re.sub("[∼～〜˜]", "~", text))
 
 
+def fetch(url: str, attempts: int = 4) -> bytes:
+    """The site sometimes drops a connection, so wait and try again a few times"""
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except OSError:
+            if attempt == attempts:
+                raise
+            time.sleep(10 * attempt)
+    raise AssertionError("unreachable")
+
+
 def download(data: Dict[str, Any], directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for document in data["documents"]:
-        with urllib.request.urlopen(document["pdf_url"], timeout=60) as response:
-            content = response.read()
+        content = fetch(document["pdf_url"])
         digest = hashlib.sha256(content).hexdigest()
         if not content.startswith(b"%PDF"):
             raise RuntimeError(f"{document['id']}: not a PDF")
@@ -83,7 +95,7 @@ def download(data: Dict[str, Any], directory: Path) -> None:
             raise RuntimeError(f"{document['id']}: the published file has changed, check the questions again")
         (directory / f"{document['id']}.pdf").write_bytes(content)
         print(f"{document['id']} {len(content)} bytes sha256={digest}")
-        time.sleep(1)
+        time.sleep(3)
 
 
 def location_of(metadata: Dict[str, Any]) -> Location:
