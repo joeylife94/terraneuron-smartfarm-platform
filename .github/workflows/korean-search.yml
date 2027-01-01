@@ -89,3 +89,68 @@ jobs:
       - name: Stop Docker Compose
         if: always()
         run: docker compose --profile korean-search down -v
+
+  # Started by hand only: it downloads from a government site, and an outage there should
+  # not turn unrelated pull requests red.
+  korean-pdf:
+    name: Real Korean PDF Comparison
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Dependencies
+        working-directory: services/terra-cortex
+        run: pip install -r requirements.txt
+
+      # Kept between runs so that the site is asked for each file once.
+      - name: Restore PDFs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pdfs
+          key: korean-pdfs-${{ github.run_id }}
+          restore-keys: korean-pdfs-
+
+      - name: Download PDFs
+        working-directory: services/terra-cortex
+        run: python -m eval.compare_korean_pdfs download --pdfs "${RUNNER_TEMP}/pdfs"
+
+      - name: Keep PDFs for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pdfs
+          key: korean-pdfs-${{ github.run_id }}
+
+      - name: Check extracted text
+        working-directory: services/terra-cortex
+        run: python -m eval.compare_korean_pdfs inspect --pdfs "${RUNNER_TEMP}/pdfs"
+
+      - name: Start OpenSearch with nori
+        env:
+          JWT_SECRET: DEMO_ONLY_E2E_CI_JWT_SECRET_32_CHARS_MIN
+        run: docker compose --profile korean-search up -d --build --wait opensearch
+
+      - name: Compare search results
+        working-directory: services/terra-cortex
+        env:
+          OPENSEARCH_URL: http://localhost:9200
+        run: |
+          python -m eval.compare_korean_pdfs compare --pdfs "${RUNNER_TEMP}/pdfs"
+          cat korean-pdf-results.md >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: korean-pdf-results
+          if-no-files-found: warn
+          path: services/terra-cortex/korean-pdf-results.*
